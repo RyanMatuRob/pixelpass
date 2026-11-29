@@ -43,6 +43,12 @@ const formatDuration = (seconds) => {
     return `${(seconds / 3600).toFixed(1)}h`;
 };
 
+const hasValidCoordinate = (coord) =>
+    coord &&
+    Number.isFinite(Number(coord.latitude)) &&
+    Number.isFinite(Number(coord.longitude)) &&
+    (Math.abs(Number(coord.latitude)) > 0.0001 || Math.abs(Number(coord.longitude)) > 0.0001);
+
 const describeAnomaly = ({
     isAnomaly,
     previousLog,
@@ -54,7 +60,7 @@ const describeAnomaly = ({
     if (!isAnomaly) return null;
 
     const distance =
-        previousLog?.terminalCoordinate && terminalCoordinate
+        hasValidCoordinate(previousLog?.terminalCoordinate) && hasValidCoordinate(terminalCoordinate)
             ? haversineMeters(previousLog.terminalCoordinate, terminalCoordinate)
             : null;
     const interval = Number.isFinite(scanIntervalSeconds) ? scanIntervalSeconds : null;
