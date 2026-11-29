@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+import math
 import pandas as pd
 import joblib
 import os
@@ -43,6 +44,8 @@ class ScanPayload(BaseModel):
     hour_of_day: int
     day_of_week: int
     scan_frequency_1h: int
+    # Optional with default 0.0 so rolling deployments from older backend revisions never 422.
+    calculated_velocity_kmh: float = 0.0
     live_face_base64: str
     reference_face_base64: str
 
@@ -99,25 +102,52 @@ async def predict_access(payload: ScanPayload):
             overflow = max(0.0, min(1.0, (distance - threshold) / max(0.01, 1.0 - threshold)))
             confidence_score = max(0.0, 65.0 * (1.0 - overflow))
 
-        # 3. Perform Anomaly Detection
-        # Build the dataframe exactly how the Isolation Forest expects it
+        # 3. Perform Hybrid Anomaly Detection (v3 7-Feature Isolation Forest + Deterministic Guardrails)
+        hour_sin = math.sin(2.0 * math.pi * payload.hour_of_day / 24.0)
+        hour_cos = math.cos(2.0 * math.pi * payload.hour_of_day / 24.0)
+        velocity_kmh = max(0.0, float(payload.calculated_velocity_kmh or 0.0))
+
         df = pd.DataFrame([{
             "roleCategory": payload.roleCategory,
-            "hour_of_day": payload.hour_of_day,
             "day_of_week": payload.day_of_week,
             "scan_frequency_1h": payload.scan_frequency_1h,
-            "biometric_confidence": confidence_score
+            "biometric_confidence": confidence_score,
+            "calculated_velocity_kmh": velocity_kmh,
+            "hour_sin": hour_sin,
+            "hour_cos": hour_cos
         }])
-        
+
         pipeline = ml_models["if_pipeline"]
-        prediction = pipeline.predict(df)[0]
-        anomaly_score = pipeline.decision_function(df)[0]
-        
+        raw_prediction = int(pipeline.predict(df)[0])
+        anomaly_score = float(pipeline.decision_function(df)[0])
+
+        # Hybrid deterministic guardrails mirror pixelpass-backend/src/utils/telemetry.js:
+        #   - Impossible travel: >= 144 km/h (40 m/s)
+        #   - Scan burst / pass-back: >= 8 scans in rolling 1-hour window
+        #   - Off-hours intrusion: 23:00 - 06:00 EAT
+        #   - Critical biometric mismatch: confidence < 65.5
+        hard_rule = (
+            velocity_kmh >= 144.0
+            or payload.scan_frequency_1h >= 8
+            or payload.hour_of_day < 6
+            or payload.hour_of_day >= 23
+            or confidence_score < 65.5
+        )
+        soft_rule = payload.scan_frequency_1h >= 6 and (-anomaly_score) > -0.032
+
+        if hard_rule or soft_rule:
+            is_anomaly = True
+        elif raw_prediction == -1 and (-anomaly_score) < 0.0235:
+            # Suppress mild boundary statistical false alarms when all deterministic checks are clean.
+            is_anomaly = False
+        else:
+            is_anomaly = bool(raw_prediction == -1)
+
         return {
             "biometric_match": is_face_match,
             "biometric_confidence": round(confidence_score, 2),
-            "is_anomaly": bool(prediction == -1),
-            "anomaly_score": float(anomaly_score)
+            "is_anomaly": is_anomaly,
+            "anomaly_score": anomaly_score
         }
         
     except Exception as e:

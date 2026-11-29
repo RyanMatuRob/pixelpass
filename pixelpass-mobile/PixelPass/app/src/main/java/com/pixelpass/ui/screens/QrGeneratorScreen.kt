@@ -57,18 +57,31 @@ fun QrGeneratorScreen(
     onProfileClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val issuer = remember(context) {
-        val container = (context.applicationContext as PixelPassApp).container
+    val container = remember(context) {
+        (context.applicationContext as PixelPassApp).container
+    }
+    val issuer = remember(container) {
         PassPayloadIssuer(
             signer = DevicePassSigner(container.deviceKeyStore),
             geohashSource = { container.locationGeohash() }
         )
     }
 
-    var issuedPass by remember(session.token) { mutableStateOf<IssuedPass?>(null) }
-    var signingFailure by remember(session.token) { mutableStateOf<String?>(null) }
-    var isSigning by remember(session.token) { mutableStateOf(false) }
-    var generateTicket by remember(session.token) { mutableIntStateOf(0) }
+    var issuedPass by remember(session.userId) { mutableStateOf<IssuedPass?>(null) }
+    var signingFailure by remember(session.userId) { mutableStateOf<String?>(null) }
+    var isSigning by remember(session.userId) { mutableStateOf(false) }
+    var generateTicket by remember(session.userId) { mutableIntStateOf(0) }
+
+    // Restore any unexpired pass persisted for this user so back navigation or
+    // returning to the app never allows premature QR regeneration.
+    LaunchedEffect(session.userId) {
+        val cached = withContext(Dispatchers.IO) {
+            container.sessionStore.loadActivePass(session.userId)
+        }
+        if (cached != null) {
+            issuedPass = cached
+        }
+    }
 
     // Nothing is minted until the holder taps the button: one pass is valid for
     // the whole walk from the queue to the turnstile, so the code never changes
@@ -77,9 +90,10 @@ fun QrGeneratorScreen(
         if (generateTicket == 0) return@LaunchedEffect
         isSigning = true
         val result = withContext(Dispatchers.Default) { runCatching { issuer.issue(session) } }
-        result.onSuccess {
-            issuedPass = it
+        result.onSuccess { pass ->
+            issuedPass = pass
             signingFailure = null
+            withContext(Dispatchers.IO) { container.sessionStore.saveActivePass(pass) }
         }.onFailure {
             PixelPassLog.e(PixelPassLog.QR, "Failed to sign pass payload", it)
             issuedPass = null
