@@ -5,6 +5,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Invitation = require('../models/Invitation');
 const User = require('../models/User');
+const AccessLog = require('../models/AccessLog');
 const { ADMIN_ROLE, requireAuth } = require('../middlewares/auth');
 
 const router = express.Router();
@@ -308,13 +309,22 @@ router.get('/invite/:token', async (req, res) => {
         }
         if (status === INVITATION_STATUS.ACCEPTED) {
             // Selfie enrolment stays permanently locked (POST /accept still returns 409),
-            // but reopening the link before expiry re-displays the visitor's active QR pass
-            // so a browser refresh at the gate never strands them.
+            // and once the pass has been scanned at a gate (granted or denied) the link
+            // is burned and can no longer re-display the QR code on reload.
             const visitor = invite.visitorUserId
                 ? await User.findById(invite.visitorUserId)
                 : await User.findOne({ invitationId: invite._id });
             if (!visitor || visitor.isActive === false) {
                 return res.status(409).json({ error: 'This visitor pass has been revoked', status: 'REVOKED' });
+            }
+            const alreadyScanned = await AccessLog.findOne({
+                $or: [{ userId: String(visitor._id) }, { userId: visitor.userId }]
+            }).select('_id').lean();
+            if (alreadyScanned) {
+                return res.status(409).json({
+                    error: 'This visitor pass has already been scanned and can no longer be used.',
+                    status: 'USED'
+                });
             }
             const pass = signVisitorPass({
                 visitor,
