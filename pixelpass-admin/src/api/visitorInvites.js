@@ -17,11 +17,17 @@ const toFailure = (error, fallback) => ({
     message: error?.response?.data?.error || error?.response?.data?.message || fallback
 });
 
-// GET /api/visitors/invite/:token - what the visitor's browser needs before the selfie.
+// GET /api/visitors/invite/:token - what the visitor's browser needs before the selfie,
+// or the already-issued QR pass if the visitor already enrolled and reloaded the page.
 export const lookupInvite = async (token) => {
     try {
         const { data } = await http.get(`/api/visitors/invite/${encodeURIComponent(token)}`);
-        return { invite: data.invite };
+        return {
+            invite: data.invite,
+            pass: data.pass || null,
+            qrToken: data.qrToken || data.pass?.token || null,
+            visitor: data.visitor || null
+        };
     } catch (error) {
         return {
             error: toFailure(

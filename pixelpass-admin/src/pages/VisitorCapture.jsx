@@ -75,7 +75,7 @@ export default function VisitorCapture() {
         let cancelled = false;
 
         const load = async () => {
-            const { invite: loaded, error } = await lookupInvite(token);
+            const { invite: loaded, pass, qrToken, visitor, error } = await lookupInvite(token);
             if (cancelled) {
                 return;
             }
@@ -87,6 +87,12 @@ export default function VisitorCapture() {
             }
 
             setInvite(loaded);
+            if (pass && qrToken) {
+                // Enrolment is already complete and locked; jump straight to the active QR pass.
+                setResult({ pass, qrToken, invite: loaded, visitor });
+                setStage('pass');
+                return;
+            }
             setStage('welcome');
         };
 
