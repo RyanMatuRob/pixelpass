@@ -21,7 +21,14 @@ export default function VisitorEngine() {
     setGeneratedLink(null);
 
     try {
-      const { data } = await api.post('/api/visitors/invite', formData);
+      // datetime-local omits timezone offsets; convert to UTC ISO strings so the Azure
+      // Linux backend does not interpret Nairobi (EAT, UTC+3) inputs as 3 hours in the future.
+      const payload = {
+        ...formData,
+        validFrom: formData.validFrom ? new Date(formData.validFrom).toISOString() : '',
+        validUntil: formData.validUntil ? new Date(formData.validUntil).toISOString() : ''
+      };
+      const { data } = await api.post('/api/visitors/invite', payload);
       setGeneratedLink(data.link);
     } catch (err) {
       alert(errorMessage(err, 'Failed to generate invite'));
