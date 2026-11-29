@@ -118,6 +118,24 @@ router.post('/', async (req, res) => {
             });
         }
 
+        // 3b. Visitor passes are single-use: once scanned (granted or denied), block any reuse
+        // even if the visitor screenshotted the QR code before reloading.
+        if (user.roleCategory === 'VISITOR') {
+            const priorVisitorScan = await AccessLog.findOne({
+                $or: [{ userId: String(user._id) }, { userId: user.userId }]
+            }).select('_id').lean();
+            if (priorVisitorScan) {
+                const refusal = 'This visitor pass has already been used (Replay Attempt)';
+                await recordDenial({ req, userId, roleCategory: 'VISITOR', reason: refusal });
+                return res.status(403).json({
+                    access: 'DENIED',
+                    decision: 'DENIED',
+                    reason: refusal,
+                    anomalyReason: refusal
+                });
+            }
+        }
+
         // 4. Extract ML Temporal Features in East Africa Time (EAT, UTC+3) so Azure's UTC
         // Linux clock does not misclassify daytime Kenyan scans as off-hours intrusions.
         const eatOffsetMs = Number(process.env.CAMPUS_TZ_OFFSET_MINUTES ?? 180) * 60 * 1000;
