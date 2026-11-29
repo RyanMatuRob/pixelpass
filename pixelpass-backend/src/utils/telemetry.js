@@ -99,4 +99,28 @@ const decideAccess = ({ biometricMatch, isAnomaly }) => {
     return isAnomaly ? 'PROVISIONAL' : 'GRANTED';
 };
 
-module.exports = { ACCESS_DECISIONS, describeAnomaly, decideAccess, haversineMeters };
+const calculateVelocityKmh = (previousCoordinate, currentCoordinate, intervalSeconds) => {
+    if (
+        !hasValidCoordinate(previousCoordinate) ||
+        !hasValidCoordinate(currentCoordinate) ||
+        !Number.isFinite(intervalSeconds) ||
+        intervalSeconds <= 0
+    ) {
+        return 0;
+    }
+    const distanceMeters = haversineMeters(previousCoordinate, currentCoordinate);
+    if (distanceMeters < IMPOSSIBLE_TRAVEL_METERS) {
+        // Ignore small GPS jitter at the same checkpoint.
+        return Number(((distanceMeters / intervalSeconds) * 3.6).toFixed(2));
+    }
+    return Number(((distanceMeters / intervalSeconds) * 3.6).toFixed(2));
+};
+
+module.exports = {
+    ACCESS_DECISIONS,
+    describeAnomaly,
+    decideAccess,
+    haversineMeters,
+    hasValidCoordinate,
+    calculateVelocityKmh
+};

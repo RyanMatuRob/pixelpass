@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.Gson
 import com.pixelpass.core.PixelPassLog
+import com.pixelpass.qr.IssuedPass
+import com.pixelpass.qr.PASS_TTL_MILLIS
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -64,12 +66,45 @@ class SessionStore(private val context: Context) {
     }
 
     suspend fun clear() {
-        context.sessionDataStore.edit { preferences -> preferences.remove(SESSION_BLOB) }
+        context.sessionDataStore.edit { preferences ->
+            preferences.remove(SESSION_BLOB)
+            preferences.remove(ACTIVE_PASS_BLOB)
+        }
         PixelPassLog.i(PixelPassLog.SESSION, "Secure session storage cleared")
+    }
+
+    /**
+     * Persists the currently active QR pass encrypted under the Android Keystore key so
+     * back-button navigation or process recreation restores the exact same pass until its
+     * 15-minute TTL expires instead of letting the user mint a fresh nonce prematurely.
+     */
+    suspend fun saveActivePass(pass: IssuedPass): Boolean {
+        val plain = gson.toJson(pass).toByteArray(Charsets.UTF_8)
+        val blob = SessionCrypto.encrypt(plain) ?: return false
+        context.sessionDataStore.edit { preferences -> preferences[ACTIVE_PASS_BLOB] = blob }
+        return true
+    }
+
+    /**
+     * Restores the active pass for [userId] if it is still within its [PASS_TTL_MILLIS] window;
+     * returns null if absent, belonging to another user, or already expired.
+     */
+    suspend fun loadActivePass(userId: String, now: Long = System.currentTimeMillis()): IssuedPass? {
+        val preferences = context.sessionDataStore.data
+            .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
+            .first()
+        val blob = preferences[ACTIVE_PASS_BLOB] ?: return null
+        val plain = SessionCrypto.decrypt(blob) ?: return null
+        val pass = runCatching { gson.fromJson(String(plain, Charsets.UTF_8), IssuedPass::class.java) }
+            .getOrNull() ?: return null
+        if (pass.payload.userId != userId) return null
+        if (pass.issuedAtEpochMillis + PASS_TTL_MILLIS <= now) return null
+        return pass
     }
 
     private companion object {
         val SESSION_BLOB = stringPreferencesKey("session_blob")
+        val ACTIVE_PASS_BLOB = stringPreferencesKey("active_pass_blob")
     }
 }
 

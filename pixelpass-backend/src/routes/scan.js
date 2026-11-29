@@ -2,7 +2,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const AccessLog = require('../models/AccessLog');
 const User = require('../models/User'); // Import the User model
-const { describeAnomaly, decideAccess } = require('../utils/telemetry');
+const { describeAnomaly, decideAccess, calculateVelocityKmh } = require('../utils/telemetry');
 const router = express.Router();
 
 const mongoose = require('mongoose');
@@ -140,12 +140,19 @@ router.post('/', async (req, res) => {
         });
         const scan_frequency_1h = pastScans + 1; 
 
+        const calculated_velocity_kmh = calculateVelocityKmh(
+            lastScan?.terminalCoordinate,
+            terminalCoordinate,
+            scanIntervalSeconds
+        );
+
         // 6. Query the Python FastAPI Microservice
         const mlPayload = {
             roleCategory,
             hour_of_day,
             day_of_week,
             scan_frequency_1h,
+            calculated_velocity_kmh,
             live_face_base64: faceImageBase64,
             reference_face_base64: user.referenceFaceBase64
         };
