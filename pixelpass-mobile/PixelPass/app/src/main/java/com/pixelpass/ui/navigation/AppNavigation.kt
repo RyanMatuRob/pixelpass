@@ -36,12 +36,12 @@ fun PixelPassNavigation(session: UserSession, onSignOut: () -> Unit) {
 
     NavHost(navController = navController, startDestination = startDestination) {
         composable(ROUTE_QR_GENERATOR) {
-            // Decouple Back navigation from signing out so pressing Back never
-            // destroys the active session or lets a user mint a fresh QR pass early.
-            // Explicit sign-out remains on the Profile icon.
+            // Back signs out to SignInScreen, while SessionStore retains the active
+            // pass blob keyed to userId so signing back in within 15 minutes restores
+            // the same QR pass and countdown instead of allowing premature regeneration.
             QrGeneratorScreen(
                 session = session,
-                onBackClick = { navController.popBackStack() },
+                onBackClick = onSignOut,
                 onProfileClick = onSignOut
             )
         }

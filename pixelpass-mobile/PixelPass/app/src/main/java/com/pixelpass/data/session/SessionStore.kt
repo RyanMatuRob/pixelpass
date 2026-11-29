@@ -66,9 +66,11 @@ class SessionStore(private val context: Context) {
     }
 
     suspend fun clear() {
+        // Clear only the auth session; ACTIVE_PASS_BLOB stays encrypted and keyed to
+        // userId so signing back in before the 15-minute TTL expires restores the same
+        // QR pass rather than allowing premature pass regeneration.
         context.sessionDataStore.edit { preferences ->
             preferences.remove(SESSION_BLOB)
-            preferences.remove(ACTIVE_PASS_BLOB)
         }
         PixelPassLog.i(PixelPassLog.SESSION, "Secure session storage cleared")
     }
