@@ -301,15 +301,34 @@ router.get('/invite/:token', async (req, res) => {
         if (status === INVITATION_STATUS.REVOKED) {
             return res.status(409).json({ error: 'This invite has been revoked', status });
         }
-        if (status === INVITATION_STATUS.ACCEPTED) {
-            return res
-                .status(409)
-                .json({ error: 'This invite has already been used', status, validUntil: invite.validUntil });
-        }
         if (isExpired(invite, new Date())) {
             return res
                 .status(410)
                 .json({ error: 'This invite has expired', status: 'EXPIRED', validUntil: invite.validUntil });
+        }
+        if (status === INVITATION_STATUS.ACCEPTED) {
+            // Selfie enrolment stays permanently locked (POST /accept still returns 409),
+            // but reopening the link before expiry re-displays the visitor's active QR pass
+            // so a browser refresh at the gate never strands them.
+            const visitor = invite.visitorUserId
+                ? await User.findById(invite.visitorUserId)
+                : await User.findOne({ invitationId: invite._id });
+            if (!visitor || visitor.isActive === false) {
+                return res.status(409).json({ error: 'This visitor pass has been revoked', status: 'REVOKED' });
+            }
+            const pass = signVisitorPass({
+                visitor,
+                invite,
+                faceHash: invite.faceEmbeddingHash || '',
+                geohash: null
+            });
+            return res.status(200).json({
+                invite: inviteSummary(invite),
+                visitor: visitorSummary(visitor),
+                pass,
+                qrToken: pass.token,
+                validUntil: invite.validUntil
+            });
         }
 
         return res.status(200).json({ invite: inviteSummary(invite) });
