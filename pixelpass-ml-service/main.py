@@ -84,14 +84,20 @@ async def predict_access(payload: ScanPayload):
             enforce_detection=False 
         )
         
-        # DeepFace returns 'distance'. Lower distance = closer match. 
-        # Facenet threshold is usually around 0.40. We invert it to a 0-100 confidence score.
-        distance = verification.get("distance", 1.0)
-        is_face_match = verification.get("verified", False)
-        
-        # Convert distance to a 0-100 score (rough approximation for the Isolation Forest)
-        # If distance is 0 (perfect match), score is 100. If distance is > 1.0 (no match), score is 0.
-        confidence_score = max(0.0, min(100.0, (1.0 - distance) * 100.0))
+        # DeepFace returns 'distance' and 'threshold' (Facenet default ~0.40).
+        # Map verified distances [0..threshold] into [85..100] and unverified [threshold..1.0]
+        # into [0..65] so live smartphone matches align with the Isolation Forest's training
+        # distribution (normal >= 82%) instead of triggering false-positive PROVISIONAL flags.
+        distance = float(verification.get("distance", 1.0))
+        threshold = float(verification.get("threshold", 0.40)) or 0.40
+        is_face_match = bool(verification.get("verified", False))
+
+        if is_face_match:
+            ratio = max(0.0, min(1.0, distance / threshold))
+            confidence_score = 100.0 - (ratio * 15.0)
+        else:
+            overflow = max(0.0, min(1.0, (distance - threshold) / max(0.01, 1.0 - threshold)))
+            confidence_score = max(0.0, 65.0 * (1.0 - overflow))
 
         # 3. Perform Anomaly Detection
         # Build the dataframe exactly how the Isolation Forest expects it

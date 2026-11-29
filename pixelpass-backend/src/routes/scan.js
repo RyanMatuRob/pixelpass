@@ -118,9 +118,12 @@ router.post('/', async (req, res) => {
             });
         }
 
-        // 4. Extract ML Temporal Features
-        const hour_of_day = now.getHours();
-        const jsDay = now.getDay();
+        // 4. Extract ML Temporal Features in East Africa Time (EAT, UTC+3) so Azure's UTC
+        // Linux clock does not misclassify daytime Kenyan scans as off-hours intrusions.
+        const eatOffsetMs = Number(process.env.CAMPUS_TZ_OFFSET_MINUTES ?? 180) * 60 * 1000;
+        const localNow = new Date(now.getTime() + eatOffsetMs);
+        const hour_of_day = localNow.getUTCHours();
+        const jsDay = localNow.getUTCDay();
         const day_of_week = jsDay === 0 ? 6 : jsDay - 1; 
 
         // 5. Calculate Velocity
