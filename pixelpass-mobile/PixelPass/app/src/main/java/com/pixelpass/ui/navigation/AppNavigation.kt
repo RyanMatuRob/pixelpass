@@ -20,7 +20,7 @@ import com.pixelpass.ui.screens.ScannerStandbyScreen
 private const val ROUTE_QR_GENERATOR = "qrGenerator"
 private const val ROUTE_SCANNER = "scanner_standby"
 private const val ROUTE_BIOMETRIC = "biometric_verification/{jwt}?nonce={nonce}&signed={signed}&otp={otp}"
-private const val ROUTE_VERDICT = "scan_verdict/{verdict}?detail={detail}&queued={queued}&otp={otp}"
+private const val ROUTE_VERDICT = "scan_verdict/{verdict}?detail={detail}&queued={queued}&otp={otp}&nonce={nonce}"
 
 /**
  * Signed-in navigation. The start destination comes from the signed-in role, so
@@ -88,7 +88,8 @@ fun PixelPassNavigation(session: UserSession, onSignOut: () -> Unit) {
                         outcome.toVerdict().toRoute(
                             detail = outcome.detail,
                             queuedForSync = outcome.queuedForSync,
-                            otp = otp.ifBlank { null }
+                            otp = otp.ifBlank { null },
+                            nonce = nonce.ifBlank { null }
                         )
                     ) {
                         // The face-capture step is done; only the verdict and the
@@ -114,6 +115,10 @@ fun PixelPassNavigation(session: UserSession, onSignOut: () -> Unit) {
                 navArgument("otp") {
                     type = NavType.StringType
                     defaultValue = ""
+                },
+                navArgument("nonce") {
+                    type = NavType.StringType
+                    defaultValue = ""
                 }
             )
         ) { backStackEntry ->
@@ -125,7 +130,10 @@ fun PixelPassNavigation(session: UserSession, onSignOut: () -> Unit) {
                 queuedForSync = backStackEntry.arguments?.getBoolean("queued") == true,
                 onScanNext = { navController.popBackStack(ROUTE_SCANNER, inclusive = false) },
                 otp = Uri.decode(backStackEntry.arguments?.getString("otp").orEmpty())
-                    .ifBlank { null }
+                    .ifBlank { null },
+                nonce = Uri.decode(backStackEntry.arguments?.getString("nonce").orEmpty())
+                    .ifBlank { null },
+                guardToken = session.token
             )
         }
     }
@@ -142,8 +150,9 @@ private fun ScanIntake.Accepted.toBiometricRoute(): String {
 private fun ScanVerdict.toRoute(
     detail: String,
     queuedForSync: Boolean,
-    otp: String? = null
+    otp: String? = null,
+    nonce: String? = null
 ): String =
     "scan_verdict/$name?detail=${Uri.encode(detail)}&queued=$queuedForSync" +
-        "&otp=${Uri.encode(otp.orEmpty())}"
+        "&otp=${Uri.encode(otp.orEmpty())}&nonce=${Uri.encode(nonce.orEmpty())}"
 

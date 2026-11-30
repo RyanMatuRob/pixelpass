@@ -7,7 +7,10 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.Response
 import java.util.concurrent.TimeUnit
 import com.pixelpass.network.ScanRequest
@@ -19,6 +22,13 @@ data class LoginRequest(
     val keepSignedIn: Boolean = true // Default to true or map to a mobile checkbox
 )
 data class LoginResponse(val message: String, val token: String, val role: String)
+data class PassStatusResponse(
+    val used: Boolean = false,
+    val decision: String? = null,
+    val scannedAt: String? = null
+)
+data class FallbackApproveRequest(val nonce: String)
+data class FallbackApproveResponse(val approved: Boolean = false, val decision: String? = null)
 
 interface PixelPassApi {
     @POST("api/auth/login")
@@ -26,6 +36,18 @@ interface PixelPassApi {
 
     @POST("api/scan")
     suspend fun verifyScan(@Body request: ScanRequest): Response<ScanResponse>
+
+    @GET("api/scan/status/{nonce}")
+    suspend fun getPassStatus(
+        @Header("Authorization") authorization: String,
+        @Path("nonce") nonce: String
+    ): Response<PassStatusResponse>
+
+    @POST("api/scan/fallback-approve")
+    suspend fun approveFallback(
+        @Header("Authorization") authorization: String,
+        @Body request: FallbackApproveRequest
+    ): Response<FallbackApproveResponse>
 }
 
 object RetrofitClient {
