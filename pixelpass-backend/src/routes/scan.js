@@ -244,4 +244,77 @@ router.post('/', async (req, res) => {
     }
 });
 
+// Lightweight status check for the mobile QR holder: lets the app expire a pass immediately
+// once its nonce has been consumed at a guard station (granted, provisional, or denied with
+// local fallback override) so the user can mint a fresh token without waiting out the 15-min TTL.
+router.get('/status/:nonce', async (req, res) => {
+    try {
+        const authHeader = req.headers.authorization || '';
+        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        if (!token) {
+            return res.status(401).json({ error: 'Authorization token required' });
+        }
+
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret');
+        const nonce = typeof req.params.nonce === 'string' ? req.params.nonce.trim() : '';
+        if (!nonce) {
+            return res.status(400).json({ error: 'Pass nonce is required' });
+        }
+
+        const log = await AccessLog.findOne({
+            nonce,
+            userId: String(decoded.userId),
+            accessDecision: { $in: ['GRANTED', 'PROVISIONAL'] }
+        }).select('accessDecision timestamp').lean();
+
+        return res.status(200).json({
+            used: Boolean(log),
+            decision: log ? log.accessDecision : null,
+            scannedAt: log ? log.timestamp : null
+        });
+    } catch (error) {
+        return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+});
+
+// Guard fallback-code approval: upgrades the denied scan's AccessLog record to GRANTED so
+// the holder's mobile app immediately expires the pass and unlocks fresh pass generation.
+router.post('/fallback-approve', async (req, res) => {
+    try {
+        const authHeader = req.headers.authorization || '';
+        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        if (!token) {
+            return res.status(401).json({ error: 'Authorization token required' });
+        }
+
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret');
+        if (decoded.roleCategory !== 'SECURITY' && decoded.roleCategory !== 'ADMIN') {
+            return res.status(403).json({ error: 'Guard or administrator authorization required' });
+        }
+
+        const nonce = typeof req.body?.nonce === 'string' ? req.body.nonce.trim() : '';
+        if (!nonce) {
+            return res.status(400).json({ error: 'Pass nonce is required' });
+        }
+
+        const updated = await AccessLog.findOneAndUpdate(
+            { nonce },
+            {
+                $set: {
+                    accessDecision: 'GRANTED',
+                    anomalyReason: 'Approved with holder fallback code'
+                }
+            },
+            { new: true }
+        ).select('_id accessDecision').lean();
+
+        return res.status(200).json({
+            approved: Boolean(updated),
+            decision: updated ? updated.accessDecision : 'GRANTED'
+        });
+    } catch (error) {
+        return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+});
+
 module.exports = router;

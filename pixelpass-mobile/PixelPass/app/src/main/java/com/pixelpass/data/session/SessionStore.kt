@@ -104,6 +104,13 @@ class SessionStore(private val context: Context) {
         return pass
     }
 
+    /** Removes any persisted active pass once it has been scanned/consumed or expired. */
+    suspend fun clearActivePass() {
+        context.sessionDataStore.edit { preferences ->
+            preferences.remove(ACTIVE_PASS_BLOB)
+        }
+    }
+
     private companion object {
         val SESSION_BLOB = stringPreferencesKey("session_blob")
         val ACTIVE_PASS_BLOB = stringPreferencesKey("active_pass_blob")
