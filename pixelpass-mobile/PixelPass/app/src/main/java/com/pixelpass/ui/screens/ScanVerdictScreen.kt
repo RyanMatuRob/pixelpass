@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,9 +32,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pixelpass.network.FallbackApproveRequest
+import com.pixelpass.network.RetrofitClient
 import com.pixelpass.qr.PassOtp
 import com.pixelpass.scan.ScanVerdict
 import com.pixelpass.ui.theme.AppTypography
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Palette and phrasing for one verdict, so it reads from across the gate. */
 private data class VerdictStyle(
@@ -87,8 +92,11 @@ fun ScanVerdictScreen(
     detail: String,
     queuedForSync: Boolean,
     onScanNext: () -> Unit,
-    otp: String? = null
+    otp: String? = null,
+    nonce: String? = null,
+    guardToken: String? = null
 ) {
+    val scope = rememberCoroutineScope()
     var overrideGranted by remember(verdict, detail) { mutableStateOf(false) }
     val shownVerdict = if (overrideGranted) ScanVerdict.GRANTED else verdict
     val style = styleFor(shownVerdict)
@@ -174,7 +182,19 @@ fun ScanVerdictScreen(
                 Spacer(modifier = Modifier.height(24.dp))
                 OtpOverridePanel(
                     expectedOtp = fallbackOtp,
-                    onGranted = { overrideGranted = true }
+                    onGranted = {
+                        overrideGranted = true
+                        if (!nonce.isNullOrBlank() && !guardToken.isNullOrBlank()) {
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    RetrofitClient.instance.approveFallback(
+                                        authorization = "Bearer $guardToken",
+                                        request = FallbackApproveRequest(nonce = nonce)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 )
             }
 

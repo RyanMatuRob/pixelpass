@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.pixelpass.PixelPassApp
 import com.pixelpass.core.PixelPassLog
 import com.pixelpass.data.session.UserSession
+import com.pixelpass.network.RetrofitClient
 import com.pixelpass.qr.DevicePassSigner
 import com.pixelpass.qr.IssuedPass
 import com.pixelpass.qr.PASS_TTL_MILLIS
@@ -104,6 +105,7 @@ fun QrGeneratorScreen(
 
     // Countdown driven by the payload's own timestamp, so it stays honest even
     // after the app has been in the background.
+    var isConsumed by remember(issuedPass) { mutableStateOf(false) }
     var millisLeft by remember(issuedPass) {
         mutableLongStateOf(if (issuedPass != null) PASS_TTL_MILLIS else 0L)
     }
@@ -112,8 +114,36 @@ fun QrGeneratorScreen(
         while (true) {
             millisLeft = (issuedAt + PASS_TTL_MILLIS - System.currentTimeMillis())
                 .coerceIn(0L, PASS_TTL_MILLIS)
-            if (millisLeft == 0L) break
+            if (millisLeft == 0L) {
+                withContext(Dispatchers.IO) { container.sessionStore.clearActivePass() }
+                break
+            }
             delay(200L)
+        }
+    }
+
+    // Expire the pass immediately once it has been scanned at a guard station
+    // (access granted, provisional, or fallback-code override) so the user can
+    // generate a fresh token without waiting out the 15-minute TTL.
+    LaunchedEffect(issuedPass?.payload?.nonce, session.token) {
+        val nonce = issuedPass?.payload?.nonce?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        while (!isConsumed && millisLeft > 0L) {
+            val used = withContext(Dispatchers.IO) {
+                runCatching {
+                    val response = RetrofitClient.instance.getPassStatus(
+                        authorization = "Bearer ${session.token}",
+                        nonce = nonce
+                    )
+                    response.isSuccessful && response.body()?.used == true
+                }.getOrDefault(false)
+            }
+            if (used) {
+                isConsumed = true
+                millisLeft = 0L
+                withContext(Dispatchers.IO) { container.sessionStore.clearActivePass() }
+                break
+            }
+            delay(3_000L)
         }
     }
 
@@ -121,8 +151,8 @@ fun QrGeneratorScreen(
     KeepScreenBright()
 
     val qrBitmap = remember(issuedPass) { issuedPass?.let { generateQrCode(it.encoded) } }
-    val isLive = issuedPass != null && qrBitmap != null && millisLeft > 0L
-    val isExpired = issuedPass != null && qrBitmap != null && millisLeft == 0L
+    val isLive = issuedPass != null && qrBitmap != null && millisLeft > 0L && !isConsumed
+    val isExpired = issuedPass != null && qrBitmap != null && millisLeft == 0L && !isConsumed
     val secondsLeft = ceil(millisLeft / 1000.0).toInt()
     val ttlMinutes = PASS_TTL_MILLIS / 60_000
 
@@ -223,12 +253,13 @@ fun QrGeneratorScreen(
                         Text(
                             text = when {
                                 isLive -> "● LIVE QR PREVIEW"
+                                isConsumed -> "● PASS USED"
                                 isExpired -> "● PASS EXPIRED"
                                 else -> "● NO ACTIVE PASS"
                             },
                             color = when {
                                 isLive -> Color(0xFF10B981)
-                                isExpired -> Color(0xFFEF4444)
+                                isConsumed || isExpired -> Color(0xFFEF4444)
                                 else -> Color.LightGray
                             },
                             fontWeight = FontWeight.Bold,
@@ -240,7 +271,7 @@ fun QrGeneratorScreen(
 
                         // The ring wraps the code and drains as the pass ages.
                         Box(contentAlignment = Alignment.Center) {
-                            if (qrBitmap != null) {
+                            if (isLive && qrBitmap != null) {
                                 Image(
                                     bitmap = qrBitmap,
                                     contentDescription = "Access QR Code",
@@ -258,7 +289,7 @@ fun QrGeneratorScreen(
                             }
 
                             CountdownRing(
-                                progress = millisLeft / PASS_TTL_MILLIS.toFloat(),
+                                progress = if (isLive) millisLeft / PASS_TTL_MILLIS.toFloat() else 0f,
                                 modifier = Modifier.size(210.dp)
                             )
                         }
@@ -292,6 +323,7 @@ fun QrGeneratorScreen(
                                             secondsLeft % 60
                                         )
 
+                                        isConsumed -> "Pass already used\nGenerate a new one"
                                         isExpired -> "Pass expired\nGenerate a new one"
                                         else -> "No pass yet\nGenerate one below"
                                     },
@@ -304,28 +336,30 @@ fun QrGeneratorScreen(
                         }
 
                         // The code the holder reads out when the guard's face check fails.
-                        issuedPass?.otp?.let { otp ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .padding(top = 12.dp)
-                                    .background(SurfaceLight, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = "Fallback code",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.Gray,
-                                    modifier = Modifier.padding(end = 10.dp)
-                                )
-                                Text(
-                                    text = otp.chunked(3).joinToString(" "),
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.sp,
-                                    color = NeutralDark
-                                )
+                        if (isLive) {
+                            issuedPass?.otp?.let { otp ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .padding(top = 12.dp)
+                                        .background(SurfaceLight, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "Fallback code",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.Gray,
+                                        modifier = Modifier.padding(end = 10.dp)
+                                    )
+                                    Text(
+                                        text = otp.chunked(3).joinToString(" "),
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 2.sp,
+                                        color = NeutralDark
+                                    )
+                                }
                             }
                         }
 
@@ -344,8 +378,9 @@ fun QrGeneratorScreen(
 
             // The pass is minted on demand so the code never changes while the
             // holder is walking to the gate. It stays disabled while an active
-            // pass is live to prevent premature pass regeneration and credential reuse.
-            val isButtonEnabled = !isSigning && (issuedPass == null || isExpired || signingFailure != null)
+            // pass is live to prevent premature pass regeneration and credential reuse,
+            // and unlocks immediately once scanned/consumed or expired.
+            val isButtonEnabled = !isSigning && (issuedPass == null || isExpired || isConsumed || signingFailure != null)
 
             Button(
                 onClick = { generateTicket++ },
